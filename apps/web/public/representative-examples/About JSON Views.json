@@ -151,8 +151,8 @@
       "audience": [
         "Everyone"
       ],
-      "body": "The website is client-only: files are read and edited in your browser. Imported documents are cached here and can return after a reload. Download a copy to keep your work beyond browser storage.\n\nShare puts a snapshot of one file in the link itself. Anyone with the link can open their own copy; later edits do not sync. Large files can be shared as downloads instead.\n\nNo backend server stores your shared files. We use minimal anonymous usage statistics to improve the app - you can disable them in Settings.",
-      "reading_time": 24,
+      "body": "The website is client-only: files are read and edited in your browser. Imported documents are cached here and can return after a reload. Download a copy to keep your work beyond browser storage.\n\nA file/view link opens the matching file already in that browser workspace. A file with the same name can contain a different revision in another profile.\n\nSnapshot links are currently unavailable on the public site. Download the JSON and send the file to transfer a copy. The recipient can import it before opening the file/view link. To verify the handoff, [open a separate browser profile](https://cloudbrowser.tv/browser-in-browser#browser-profiles), import the download there, and check the expected view and data.\n\nNo backend server stores your shared files. We use minimal anonymous usage statistics to improve the app - you can disable them in Settings.",
+      "reading_time": 36,
       "title": "A very private web app",
       "topic": "Privacy",
       "done": false
