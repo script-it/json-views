@@ -699,6 +699,41 @@ export function App() {
   }, [initialToken])
 
   useEffect(() => {
+    // The CLI announces each change to the file on disk. Announcements are hints: every one
+    // reconciles against the file as it is now, so a late announcement never rolls the page back.
+    if (!initialToken || typeof EventSource === 'undefined') return
+    const endpoint = `/api/document?token=${encodeURIComponent(initialToken)}`
+    // Look the document up each time: reloading the local file replaces its session.
+    const localSession = () => documentsRef.current.find((candidate) => candidate.token === initialToken)
+    const events = new EventSource(`/api/document/events?token=${encodeURIComponent(initialToken)}`)
+    let generation = 0
+    events.addEventListener('change', (event) => {
+      const announced = JSON.parse(event.data as string) as LocalDocument
+      if (localSession()?.controller.getSnapshot().revision === announced.revision) return
+      const reconciliation = ++generation
+      void fetch(endpoint)
+        .then(async (response) => {
+          if (!response.ok) throw new Error(await response.text())
+          return response.json() as Promise<LocalDocument>
+        })
+        .then((local) => {
+          const document = localSession()
+          if (reconciliation !== generation || !document) return
+          const latest = document.controller.getSnapshot()
+          if (latest.revision === local.revision) return
+          // Without a draft the file wins, including a return to an earlier revision.
+          // A draft keeps the session's conflict handling.
+          document.controller.receive({ content: local.content, revision: local.revision }, { authoritative: !latest.dirty && !latest.saving })
+        })
+        .catch(() => undefined) // The next announcement reconciles again.
+    })
+    return () => {
+      generation += 1
+      events.close()
+    }
+  }, [initialToken])
+
+  useEffect(() => {
     if (initialToken || (import.meta.env.MODE === 'test' && !initialShareHash && !initialRouteHash)) return
     const abort = new AbortController()
     const loadExamples = async (): Promise<OpenDocument[]> => {

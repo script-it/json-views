@@ -28,8 +28,11 @@ It prints a random session URL and an API endpoint. The endpoint accepts:
 
 - `GET /api/document?token=...` — returns `{ content, filename, revision }`, preserving the source exactly. Invalid JSON can be opened for repair.
 - `PUT /api/document?token=...` — accepts `{ content, revision }` with `Content-Type: application/json`, preserves any source text (including invalid JSON), and returns the exact accepted snapshot and its new revision.
+- `GET /api/document/events?token=...` — a `text/event-stream` of `change` events, each carrying the same `{ content, filename, revision }` snapshot as `GET /api/document`. The first event is the current file; later events follow every change on disk that produces a new revision, including the server's own saves and writes by other programs.
 
 Revisions are SHA-256 hashes of source text, including whitespace. An unchanged save skips the write. A stale revision receives HTTP `409`; the browser retains the unsaved draft for repair, retry, or download. Reloading a local file retains the previous unsaved draft as a downloadable recovery copy.
+
+The browser follows the event stream. A change on disk replaces the displayed document in place when there is no unsaved draft, keeping the current view. With a draft, the browser keeps it and reports a conflict, as a stale save does.
 
 Every compare/write/acknowledge operation is serialized per resolved destination within the CLI process, including separate servers in that process. Among concurrent writes with the same starting revision and different new content, exactly one can succeed. The response describes that operation's accepted content, even if another operation subsequently saves a newer revision.
 

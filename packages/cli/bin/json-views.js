@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { createHash, randomBytes } from 'node:crypto'
-import { createReadStream, realpathSync } from 'node:fs'
+import { createReadStream, realpathSync, watch } from 'node:fs'
 import { open, readFile, realpath, rename, stat, unlink } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import path from 'node:path'
@@ -45,14 +45,14 @@ function contentType(filePath) {
   })[extension] || 'application/octet-stream'
 }
 
+const SECURITY_HEADERS = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+}
+
 function send(response, status, body, type = 'text/plain; charset=utf-8') {
-  response.writeHead(status, {
-    'content-type': type,
-    'cache-control': 'no-store',
-    'x-content-type-options': 'nosniff',
-    'referrer-policy': 'no-referrer',
-    'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
-  })
+  response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', ...SECURITY_HEADERS })
   response.end(body)
 }
 
@@ -73,6 +73,82 @@ async function readDocument(filePath) {
     content,
     filename: path.basename(filePath),
     revision: revisionOf(content),
+  }
+}
+
+function changeEvent(snapshot) {
+  return `event: change\ndata: ${JSON.stringify(snapshot)}\n\n`
+}
+
+/** Streams the document to subscribers each time its revision changes on disk. */
+function createDocumentFeed(filePath) {
+  const subscribers = new Set()
+  let watcher
+  let timer
+  let lastRevision
+  let broadcasts = Promise.resolve()
+
+  const stop = () => {
+    clearTimeout(timer)
+    watcher?.close()
+    watcher = undefined
+    lastRevision = undefined
+  }
+
+  const broadcast = async () => {
+    let snapshot
+    try {
+      snapshot = await readDocument(filePath)
+    } catch {
+      return // A writer may be between unlinking and replacing the file; its next event follows.
+    }
+    if (snapshot.revision === lastRevision) return
+    lastRevision = snapshot.revision
+    const frame = changeEvent(snapshot)
+    for (const response of subscribers) response.write(frame)
+  }
+
+  const start = () => {
+    // Saving by rename replaces the file's inode, so watch the directory and match the name.
+    const name = path.basename(filePath)
+    watcher = watch(path.dirname(filePath), (_event, changed) => {
+      if (changed && changed !== name) return
+      clearTimeout(timer)
+      // Broadcasts run one at a time so a slower, older read never overwrites a newer one.
+      timer = setTimeout(() => { broadcasts = broadcasts.then(broadcast) }, 25)
+    })
+    watcher.on('error', () => {
+      // Ending the streams makes each browser reconnect, which resubscribes from the current file.
+      for (const response of subscribers) response.end()
+      subscribers.clear()
+      stop()
+    })
+  }
+
+  return {
+    async subscribe(response) {
+      if (!watcher) start()
+      let snapshot
+      try {
+        snapshot = await readDocument(filePath)
+      } catch (error) {
+        if (subscribers.size === 0) stop()
+        throw error
+      }
+      if (response.destroyed) {
+        if (subscribers.size === 0) stop()
+        return
+      }
+      lastRevision ??= snapshot.revision
+      response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS })
+      response.write(changeEvent(snapshot))
+      subscribers.add(response)
+      response.on('close', () => {
+        subscribers.delete(response)
+        if (subscribers.size === 0) stop()
+      })
+    },
+    close: stop,
   }
 }
 
@@ -109,6 +185,7 @@ export function createJsonViewsServer({ filePath, token, publicDirectory = defau
   // Resolve a supplied symlink once so subsequent saves replace its target, not the link.
   const destination = realpathSync(filePath)
   const publicRoot = path.resolve(publicDirectory)
+  const feed = createDocumentFeed(destination)
   const server = createServer(async (request, response) => {
     try {
       const address = server.address()
@@ -117,10 +194,17 @@ export function createJsonViewsServer({ filePath, token, publicDirectory = defau
         return send(response, 403, 'Invalid local host')
       }
       const url = new URL(request.url || '/', `http://${request.headers.host}`)
-      if (url.pathname === '/api/document') {
+      if (url.pathname === '/api/document' || url.pathname === '/api/document/events') {
         if (url.searchParams.get('token') !== token) return send(response, 403, 'Invalid session token')
         const origin = request.headers.origin
         if (origin && origin !== `http://${request.headers.host}`) return send(response, 403, 'Cross-origin requests are not allowed')
+        if (url.pathname === '/api/document/events') {
+          if (request.method !== 'GET') {
+            response.setHeader('allow', 'GET')
+            return send(response, 405, 'Method not allowed')
+          }
+          return await feed.subscribe(response)
+        }
         if (request.method === 'GET') {
           return send(response, 200, JSON.stringify(await readDocument(destination)), 'application/json; charset=utf-8')
         }
@@ -163,9 +247,7 @@ export function createJsonViewsServer({ filePath, token, publicDirectory = defau
         'content-type': contentType(canonical),
         // Only content-hashed build assets remain immutable across CLI upgrades.
         'cache-control': /[/\\]assets[/\\].+-[\w-]{8,}\.[\w]+$/.test(canonical) ? 'public, max-age=31536000, immutable' : 'no-store',
-        'x-content-type-options': 'nosniff',
-        'referrer-policy': 'no-referrer',
-        'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+        ...SECURITY_HEADERS,
       })
       if (request.method === 'HEAD') return response.end()
       createReadStream(canonical).on('error', () => response.destroy()).pipe(response)
@@ -175,6 +257,7 @@ export function createJsonViewsServer({ filePath, token, publicDirectory = defau
       send(response, status, message)
     }
   })
+  server.on('close', feed.close)
   return server
 }
 
@@ -233,6 +316,7 @@ export async function run(argv = process.argv.slice(2)) {
   console.log(`JSON Views: ${filePath}`)
   console.log(`Open: ${url}`)
   console.log(`Agent API: GET/PUT http://127.0.0.1:${address.port}/api/document?token=${encodeURIComponent(token)}`)
+  console.log(`Changes: GET http://127.0.0.1:${address.port}/api/document/events?token=${encodeURIComponent(token)}`)
   if (!argv.includes('--no-open')) openBrowser(url)
 }
 

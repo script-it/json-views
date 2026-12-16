@@ -775,6 +775,44 @@ describe('document host', () => {
     expect(window.jsonViews!.get('original.json')).toEqual({ done: true })
   })
 
+  it('follows file changes announced by the CLI, including a return to an earlier revision', async () => {
+    class FakeEventSource extends EventTarget {
+      static instances: FakeEventSource[] = []
+      constructor(readonly url: string) {
+        super()
+        FakeEventSource.instances.push(this)
+      }
+      close() {}
+      push(document: { content: string, filename: string, revision: string }) {
+        this.dispatchEvent(new MessageEvent('change', { data: JSON.stringify(document) }))
+      }
+    }
+    vi.stubGlobal('EventSource', FakeEventSource)
+    fetchMock.mockResolvedValueOnce(jsonResponse('{"done":false}'))
+    await mount('secret')
+    const [stream] = FakeEventSource.instances
+    expect(stream.url).toBe('/api/document/events?token=secret')
+    const announce = async (content: string, revision: string, current = { content, revision }) => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(current.content, current.revision))
+      await act(async () => {
+        stream.push({ content, filename: 'original.json', revision })
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    }
+
+    await announce('{"done":true}', 'revision-2')
+    expect(window.jsonViews!.get('original.json')).toEqual({ done: true })
+    await announce('{"done":false}', 'revision-1')
+    expect(window.jsonViews!.get('original.json')).toEqual({ done: false })
+    // A late announcement is checked against the file and never rolls the page back.
+    await announce('{"done":true}', 'revision-2', { content: '{"done":false}', revision: 'revision-1' })
+    expect(window.jsonViews!.get('original.json')).toEqual({ done: false })
+
+    fetchMock.mockResolvedValueOnce(jsonResponse('{"done":"later"}', 'revision-3'))
+    await act(async () => { await window.jsonViews!.patch('original.json', [{ op: 'replace', path: '/done', value: 'later' }]) })
+    expect(JSON.parse(fetchMock.mock.calls.at(-1)![1]?.body as string)).toEqual({ content: '{"done":"later"}', revision: 'revision-1' })
+  })
+
   it('registers WebMCP tools that manipulate the visible workspace', async () => {
     const track = vi.spyOn(analytics, 'track').mockResolvedValue(true)
     interface RegisteredTool {
