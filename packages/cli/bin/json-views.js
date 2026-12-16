@@ -126,27 +126,28 @@ function createDocumentFeed(filePath) {
   }
 
   return {
-    async subscribe(response) {
-      if (!watcher) start()
-      let snapshot
-      try {
-        snapshot = await readDocument(filePath)
-      } catch (error) {
-        if (subscribers.size === 0) stop()
-        throw error
-      }
-      if (response.destroyed) {
-        if (subscribers.size === 0) stop()
-        return
-      }
-      lastRevision ??= snapshot.revision
-      response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS })
-      response.write(changeEvent(snapshot))
-      subscribers.add(response)
-      response.on('close', () => {
-        subscribers.delete(response)
-        if (subscribers.size === 0) stop()
+    subscribe(response) {
+      // Joining runs in the broadcast queue, so the first snapshot and every broadcast
+      // reach this subscriber in the order the file was read.
+      const joining = broadcasts.then(async () => {
+        if (!watcher) start()
+        try {
+          const snapshot = await readDocument(filePath)
+          if (response.destroyed) return
+          lastRevision ??= snapshot.revision
+          response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', ...SECURITY_HEADERS })
+          response.write(changeEvent(snapshot))
+          subscribers.add(response)
+          response.on('close', () => {
+            subscribers.delete(response)
+            if (subscribers.size === 0) stop()
+          })
+        } finally {
+          if (subscribers.size === 0) stop()
+        }
       })
+      broadcasts = joining.catch(() => undefined)
+      return joining
     },
     close: stop,
   }

@@ -709,8 +709,10 @@ export function App() {
     let generation = 0
     events.addEventListener('change', (event) => {
       const announced = JSON.parse(event.data as string) as LocalDocument
-      if (localSession()?.controller.getSnapshot().revision === announced.revision) return
+      // Each announcement supersedes reconciliations still in flight, including one that
+      // would otherwise apply a revision this announcement shows is no longer on disk.
       const reconciliation = ++generation
+      if (localSession()?.controller.getSnapshot().revision === announced.revision) return
       void fetch(endpoint)
         .then(async (response) => {
           if (!response.ok) throw new Error(await response.text())

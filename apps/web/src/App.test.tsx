@@ -807,6 +807,16 @@ describe('document host', () => {
     // A late announcement is checked against the file and never rolls the page back.
     await announce('{"done":true}', 'revision-2', { content: '{"done":false}', revision: 'revision-1' })
     expect(window.jsonViews!.get('original.json')).toEqual({ done: false })
+    // A newer announcement supersedes a reconciliation still in flight.
+    const inFlight = deferred<Response>()
+    fetchMock.mockReturnValueOnce(inFlight.promise)
+    await act(async () => { stream.push({ content: '{"done":true}', filename: 'original.json', revision: 'revision-2' }) })
+    await act(async () => { stream.push({ content: '{"done":false}', filename: 'original.json', revision: 'revision-1' }) })
+    await act(async () => {
+      inFlight.resolve(jsonResponse('{"done":true}', 'revision-2'))
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(window.jsonViews!.get('original.json')).toEqual({ done: false })
 
     fetchMock.mockResolvedValueOnce(jsonResponse('{"done":"later"}', 'revision-3'))
     await act(async () => { await window.jsonViews!.patch('original.json', [{ op: 'replace', path: '/done', value: 'later' }]) })
