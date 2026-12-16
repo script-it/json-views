@@ -30,7 +30,7 @@ export function findRouteDocument(documents: readonly OpenDocument[], file: stri
   const matches = documents.filter((document) => documentRouteFilename(document) === file)
   if (matches.length === 1) return matches[0]
   if (matches.length > 1) throw new Error(`More than one file matches “${file}”. Use a unique filename or folder path.`)
-  throw new Error(`File “${file}” is not available in this browser workspace. Import it here or open a snapshot share link.`)
+  throw new Error(`File “${file}” is not available in this browser workspace. Import it here, then reopen the link.`)
 }
 
 type RouteView = { id: string; name: string }

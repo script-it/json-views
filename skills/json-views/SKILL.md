@@ -46,7 +46,7 @@ Prefix calls with `jsonViews.`. `id` accepts a stable document ID, unique filena
 
 Writes return document info plus diagnostics. For CSV, read/write exact text with `source()`/`setSource()`; `get()`/`patch()` require JSON.
 
-Use `jsonViews.link(id, "Board")` to direct the user to an exact named view in the current workspace. This navigational link is not a shared copy; use snapshot sharing for another browser. Keep local-file URLs private because they contain an access token.
+Use `jsonViews.link(id, "Board")` to direct the user to an exact named view in the current workspace. To transfer the document to another browser on the public site, download the JSON and import it there. Keep local-file URLs private because they contain an access token.
 
 ### Make and verify edits
 

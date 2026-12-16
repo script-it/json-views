@@ -11,7 +11,7 @@ Supplement to the JSON Views skill. Use the main guide for product context, view
 - Invalid source/patch writes change nothing. JavaScript rejects with `error.diagnostics`; WebMCP returns `{ ok: false, saved: false, diagnosticTarget, diagnostics }`. Other failures remain errors.
 - Diagnostics include `scope`, `code`, `severity`, `message`, data/metadata paths, and repair `help`.
 
-To direct the user to relevant data, return `jsonViews.link("tasks.json", "Board")`. URLs use `#/files/<filename-or-folder-path>/views/<view-name>`; encode each placeholder with `encodeURIComponent`. Names are case-sensitive and must be unique; renames break old links. These links open existing files in the same browser workspace, not shared copies. Use snapshot sharing for another browser. Local-file URLs retain their access token and must stay private.
+To direct the user to relevant data, return `jsonViews.link("tasks.json", "Board")`. URLs use `#/files/<filename-or-folder-path>/views/<view-name>`. Encode each placeholder with `encodeURIComponent`. Names are case-sensitive and must be unique. Renames break old links. A file/view URL opens the matching file already in the browser workspace, which may contain a different revision under the same name. Snapshot links are currently unavailable on the public site. Download the JSON and import it in the other browser to transfer a copy. Local-file URLs retain their access token and must stay private.
 
 ## Schema and inference nuances
 
