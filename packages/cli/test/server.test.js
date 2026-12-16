@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { request } from 'node:http'
 import path from 'node:path'
@@ -34,6 +34,53 @@ async function fixture(context, content = '{"value":1}\n') {
   })
   return { directory, filePath, publicDirectory, endpoint, base, put }
 }
+
+async function* serverSentEvents(response) {
+  const decoder = new TextDecoder()
+  let buffer = ''
+  for await (const chunk of response.body) {
+    buffer += decoder.decode(chunk, { stream: true })
+    let boundary
+    while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+      const frame = buffer.slice(0, boundary)
+      buffer = buffer.slice(boundary + 2)
+      const data = frame.split('\n').filter((line) => line.startsWith('data: ')).map((line) => line.slice(6)).join('\n')
+      if (data) yield JSON.parse(data)
+    }
+  }
+}
+
+test('streams the file to subscribers whenever its revision changes on disk', { timeout: 10_000 }, async (context) => {
+  const { directory, filePath, base, put } = await fixture(context)
+  const eventsEndpoint = `${base}/api/document/events?token=test-token`
+  assert.equal((await fetch(`${base}/api/document/events`)).status, 403)
+  assert.equal((await fetch(eventsEndpoint, { headers: { origin: 'https://attacker.example' } })).status, 403)
+  assert.equal((await fetch(eventsEndpoint, { method: 'POST' })).status, 405)
+
+  const response = await fetch(eventsEndpoint)
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get('content-type'), /^text\/event-stream/)
+  const events = serverSentEvents(response)
+  const opened = (await events.next()).value
+  assert.equal(opened.content, '{"value":1}\n')
+
+  // Atomic writers save a sibling and rename it over the file, replacing its inode.
+  const sibling = path.join(directory, '.data.json.tmp')
+  await writeFile(sibling, '{"value":2}\n')
+  await rename(sibling, filePath)
+  const replaced = (await events.next()).value
+  assert.equal(replaced.content, '{"value":2}\n')
+  assert.equal(replaced.filename, 'data.json')
+  assert.notEqual(replaced.revision, opened.revision)
+
+  await writeFile(filePath, '{"value":3}\n')
+  const rewritten = (await events.next()).value
+  assert.equal(rewritten.content, '{"value":3}\n')
+
+  const saved = await put('{"value":4}\n', rewritten.revision).then((reply) => reply.json())
+  assert.deepEqual((await events.next()).value, saved)
+  await events.return()
+})
 
 test('preserves exact source on load, update, acknowledgement, and no-op saves', async (context) => {
   const original = '{ "id":9007199254740993,"huge":1e400,"minusZero":-0,"x":1,"x":2 }\n'
